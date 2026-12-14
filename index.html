@@ -661,6 +661,20 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;background:#fff;borde
 }
 
 /* ============ PRINT ============ */
+.aiwrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.aiwide{grid-column:1/-1}
+.aicard h3{font-size:15px;font-weight:650;margin:8px 0 6px}
+.aicard ol{margin:6px 0;padding-left:20px;font-size:13px;line-height:1.55;color:var(--ink-2)}
+.aicard li{margin:3px 0}
+.aichip{display:inline-block;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--sunken);color:var(--accent)}
+.aip{font-size:12.5px;color:var(--ink-2);margin:10px 0 4px}
+.aicode{display:flex;gap:8px;align-items:center;margin:6px 0}
+.aicode code{flex:1;min-width:0;overflow-x:auto;white-space:pre;font-family:var(--mono);font-size:12px;padding:9px 11px;border-radius:8px;background:var(--sunken);border:1px solid var(--rule)}
+.aiex{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.aiex div{font-size:12.5px;padding:10px 12px;border-radius:10px;background:var(--sunken);border:1px solid var(--rule);color:var(--ink-2)}
+.aicard{min-width:0}
+@media (max-width:900px){.aiwrap,.aiex{grid-template-columns:minmax(0,1fr)}}
+@media print{#v-ai{display:none!important}}
 @media print{
   body::before{display:none}
   input,select{background:#fff!important;color:#16161F!important;border:1px solid #d5d5dd!important;box-shadow:none!important}
@@ -807,6 +821,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;background:#fff;borde
         <button role="tab" id="t-curve" data-t="curve" aria-selected="false" aria-controls="v-curve" tabindex="-1">Spend curve</button>
         <button role="tab" id="t-months" data-t="months" aria-selected="false" aria-controls="v-months" tabindex="-1">Month on month</button>
         <button role="tab" id="t-compare" data-t="compare" aria-selected="false" aria-controls="v-compare" tabindex="-1">Compare</button>
+        <button role="tab" id="t-ai" data-t="ai" aria-selected="false" aria-controls="v-ai" tabindex="-1">Use with AI</button>
       </div>
       <a class="barbtn" id="guideBtn" href="guide/">Guide</a>
       <button class="barbtn" id="themeBtn">Theme</button>
@@ -817,6 +832,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;background:#fff;borde
     <section role="tabpanel" aria-labelledby="t-curve" class="view" id="v-curve"></section>
     <section role="tabpanel" aria-labelledby="t-months" class="view" id="v-months"></section>
     <section role="tabpanel" aria-labelledby="t-compare" class="view" id="v-compare"></section>
+    <section role="tabpanel" aria-labelledby="t-ai" class="view noprint" id="v-ai"></section>
   </main>
 </div>
 <div class="tip" id="tip" role="status" aria-live="polite"></div>
@@ -2435,6 +2451,7 @@ function render(rebuildDeck=true){
   $("#v-months").innerHTML  = on("months")  ? viewMonths(plan)  : "";
   // Compare only earns a page once a scenario has been captured
   $("#v-compare").innerHTML = (printAll ? scenarios.some(Boolean) : tab==="compare") ? viewCompare() : "";
+  $("#v-ai").innerHTML = !printAll && tab==="ai" ? viewAI() : "";
   bindReadout();
   if(fid){ const el=document.getElementById(fid); if(el) el.focus({preventScroll:true}); }
 }
@@ -2597,9 +2614,15 @@ $("#fileIn").onchange=e=>{
   const f=e.target.files[0]; if(!f) return;
   const r=new FileReader();
   r.onload=()=>{
+    if(!applyPlanData(r.result)) alert("That file isn't a saved plan — nothing was changed.");
+  };
+  r.readAsText(f); e.target.value="";
+};
+// Saved-plan JSON (file or #p= link from the MCP) → the live plan. Validates first, never half-applies.
+function applyPlanData(text){
     let next, nextSc;
     try{
-      const d=JSON.parse(r.result);
+      const d=JSON.parse(text);
       next=planFromFile(d && d.plan);
       if(!next) throw new Error("no plan");
       const sc=Array.isArray(d.scenarios) ? d.scenarios.slice(0,3) : [];
@@ -2609,12 +2632,54 @@ $("#fileIn").onchange=e=>{
         return makeScenario(i, cfg, clamp(+x.budget||+cfg.budget||0, 0, 1e9));
       });
       runMonth(next,0);   // prove it computes before committing
-    }catch(err){ alert("That file isn't a saved plan — nothing was changed."); return; }
+    }catch(err){ return false; }
     S=next; scenarios=nextSc; stash={}; render();
-  };
-  r.readAsText(f); e.target.value="";
-};
+    return true;
+}
+// A plan sent from the MCP arrives as #p=<base64url JSON>. Load it once, then drop the hash
+// so a refresh keeps the planner's own edits.
+function planFromHash(){
+  const m=location.hash.match(/^#p=([A-Za-z0-9_-]+)/); if(!m) return;
+  try{
+    const b=atob(m[1].replace(/-/g,"+").replace(/_/g,"/"));
+    applyPlanData(new TextDecoder().decode(Uint8Array.from(b,c=>c.charCodeAt(0))));
+  }catch(e){}
+  history.replaceState(null,"",location.pathname+location.search);
+}
 $("#pdfBtn").onclick=()=>window.print();
+const MCP_URL="https://planner-mcp.vercel.app/mcp";
+function viewAI(){
+  const ex=["Build a ₹4L/month real-estate plan for a Whitefield 3BHK launch, Meta + Google, ticket size ₹1.6Cr, ceiling ₹1.5L per booking.",
+    "Here are last month's numbers: Meta CPM ₹310, CTR 1.1%, Google CPC ₹48. Re-run the plan with those rates.",
+    "How far can this plan scale before cost per booking crosses ₹2L?",
+    "Compare ₹3L, ₹5L and ₹8L a month for this lead-gen plan and tell me where the extra money stops paying.",
+    "Which lines in this plan saturate first, and what happens if I move 10% from retargeting to Non-brand search?"];
+  const code=(id,t)=>`<div class="aicode"><code id="${id}">${esc(t)}</code><button class="barbtn" data-copy="${id}">Copy</button></div>`;
+  return `<div class="aiwrap">
+  <div class="card aicard"><span class="aichip">Claude · ChatGPT · chat apps</span>
+    <h3>Add the planner as a connector</h3>
+    <ol><li><b>Claude:</b> Settings → Connectors → Add custom connector. <b>ChatGPT:</b> Settings → Apps &amp; Connectors → Advanced → Developer mode, then Create.</li>
+      <li>Name it <b>DAM Planner</b> and paste this URL:</li></ol>
+    ${code("aiUrl",MCP_URL)}
+    <ol start="3"><li>No sign-in needed: it's a calculator, it holds no client data.</li>
+      <li>In a chat, turn the connector on from the tools menu and ask for a plan.</li></ol></div>
+  <div class="card aicard"><span class="aichip">Claude Code · Codex · Cursor</span>
+    <h3>Connect a coding agent</h3>
+    <p class="aip">Claude Code: run this once.</p>
+    ${code("aiCc","claude mcp add --transport http --scope user dam-planner "+MCP_URL)}
+    <p class="aip">Codex: <code>~/.codex/config.toml</code></p>
+    ${code("aiCx",'[mcp_servers.dam-planner]\nurl = "'+MCP_URL+'"')}
+    <p class="aip">Cursor and others: add an HTTP MCP server with the URL above.</p></div>
+  <div class="card aicard aiwide"><h3>Things to ask</h3>
+    <div class="aiex">${ex.map(e=>`<div>“${esc(e)}”</div>`).join("")}</div>
+    <p class="aip">Every answer comes with a link that opens the exact plan here: tweak it, then press <b>Client PDF</b>.
+      The AI uses the same model as this page, so the numbers match.</p></div></div>`;
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-copy]"); if(!b) return;
+  const t=document.getElementById(b.dataset.copy).textContent;
+  navigator.clipboard.writeText(t).then(()=>{ b.textContent="Copied"; setTimeout(()=>b.textContent="Copy",1400); });
+});
 // Hooked to the print events, not the button, so Cmd+P gets the full PDF too.
 addEventListener("beforeprint",()=>{ printAll=true; render(false); });
 addEventListener("afterprint", ()=>{ printAll=false; render(false); });
@@ -2737,6 +2802,8 @@ function glassLens(host, sel, isActive){
 }
 
 render();
+planFromHash();
+addEventListener("hashchange",planFromHash);
 const tabsEl=$(".tabs");
 glassLens(tabsEl, "button", b=>b.getAttribute("aria-selected")==="true");
 glassLens($("#vertSeg"), "button", b=>b.getAttribute("aria-pressed")==="true");
